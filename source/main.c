@@ -1,306 +1,134 @@
-/*
- * Copyright (c) 2018 naehrwert
- *
- * Copyright (c) 2018-2020 CTCaer
- * Copyright (c) 2019-2020 shchmue
- *
- * This program is free software; you can redistribute it and/or modify it
- * under the terms and conditions of the GNU General Public License,
- * version 2, as published by the Free Software Foundation.
- *
- * This program is distributed in the hope it will be useful, but WITHOUT
- * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
- * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
- * more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
- */
-
-#include <string.h>
-
+const char *nyx_str = "";
 #include "config.h"
-#include <display/di.h>
-#include <gfx_utils.h>
-#include <libs/fatfs/ff.h>
-#include <mem/heap.h>
-#include <mem/minerva.h>
-#include <power/bq24193.h>
-#include <power/max17050.h>
-#include <power/max77620.h>
-#include <rtc/max77620-rtc.h>
-#include <soc/bpmp.h>
-#include <soc/hw_init.h>
-#include "storage/emummc.h"
-#include "storage/nx_emmc.h"
-#include <storage/nx_sd.h>
-#include <storage/sdmmc.h>
-#include <utils/btn.h>
-#include <utils/dirlist.h>
-#include <utils/ini.h>
-#include <utils/sprintf.h>
-#include <utils/util.h>
-#include "hid/hid.h"
-#include <input/joycon.h>
-#include "gfx/menu.h"
-#include "utils/vector.h"
-#include "gfx/gfxutils.h"
-#include "tegraexplorer/mainmenu.h"
-#include "tegraexplorer/tconf.h"
-#include "err.h"
-#include <soc/pmc.h>
-#include "keys/keys.h"
-#include "keys/keyfile.h"
-#include "storage/mountmanager.h"
-#include "fs/fsutils.h"
-#include "fs/fstypes.h"
-#include "fs/menus/filemenu.h"
-
-
 hekate_config h_cfg;
-boot_cfg_t __attribute__((section ("._boot_cfg"))) b_cfg;
-
-volatile nyx_storage_t *nyx_str = (nyx_storage_t *)NYX_STORAGE_ADDR;
-
-// This is a safe and unused DRAM region for our payloads.
-#define RELOC_META_OFF      0x7C
-#define PATCHED_RELOC_SZ    0x94
-#define PATCHED_RELOC_STACK 0x40007000
-#define PATCHED_RELOC_ENTRY 0x40010000
-#define EXT_PAYLOAD_ADDR    0xC0000000
-#define RCM_PAYLOAD_ADDR    (EXT_PAYLOAD_ADDR + ALIGN(PATCHED_RELOC_SZ, 0x10))
-#define COREBOOT_END_ADDR   0xD0000000
-#define CBFS_DRAM_EN_ADDR   0x4003e000
-#define  CBFS_DRAM_MAGIC    0x4452414D // "DRAM"
-
-static void *coreboot_addr;
-
-void reloc_patcher(u32 payload_dst, u32 payload_src, u32 payload_size)
-{
-	memcpy((u8 *)payload_src, (u8 *)IPL_LOAD_ADDR, PATCHED_RELOC_SZ);
-
-	volatile reloc_meta_t *relocator = (reloc_meta_t *)(payload_src + RELOC_META_OFF);
-
-	relocator->start = payload_dst - ALIGN(PATCHED_RELOC_SZ, 0x10);
-	relocator->stack = PATCHED_RELOC_STACK;
-	relocator->end   = payload_dst + payload_size;
-	relocator->ep    = payload_dst;
-
-	if (payload_size == 0x7000)
-	{
-		memcpy((u8 *)(payload_src + ALIGN(PATCHED_RELOC_SZ, 0x10)), coreboot_addr, 0x7000); //Bootblock
-		*(vu32 *)CBFS_DRAM_EN_ADDR = CBFS_DRAM_MAGIC;
-	}
-}
-
-int launch_payload(char *path)
-{
-	gfx_clear_grey(0x1B);
-	gfx_con_setpos(0, 0);
-	if (!path)
-		return 1;
-
-	if (sd_mount())
-	{
-		FIL fp;
-		if (f_open(&fp, path, FA_READ))
-		{
-			EPRINTFARGS("Payload file is missing!\n(%s)", path);
-			sd_unmount();
-
-			return 1;
-		}
-
-		// Read and copy the payload to our chosen address
-		void *buf;
-		u32 size = f_size(&fp);
-
-		if (size < 0x30000)
-			buf = (void *)RCM_PAYLOAD_ADDR;
-		else
-		{
-			coreboot_addr = (void *)(COREBOOT_END_ADDR - size);
-			buf = coreboot_addr;
-		}
-
-		if (f_read(&fp, buf, size, NULL))
-		{
-			f_close(&fp);
-			sd_unmount();
-
-			return 1;
-		}
-
-		f_close(&fp);
-
-		sd_unmount();
-
-		if (size < 0x30000)
-		{
-			reloc_patcher(PATCHED_RELOC_ENTRY, EXT_PAYLOAD_ADDR, ALIGN(size, 0x10));
-
-			hw_reinit_workaround(false, byte_swap_32(*(u32 *)(buf + size - sizeof(u32))));
-		}
-		else
-		{
-			reloc_patcher(PATCHED_RELOC_ENTRY, EXT_PAYLOAD_ADDR, 0x7000);
-			hw_reinit_workaround(true, 0);
-		}
-
-		// Some cards (Sandisk U1), do not like a fast power cycle. Wait min 100ms.
-		sdmmc_storage_init_wait_sd();
-
-		void (*ext_payload_ptr)() = (void *)EXT_PAYLOAD_ADDR;
-
-		// Launch our payload.
-		(*ext_payload_ptr)();
-	}
-
-	return 1;
-}
-
+#include <string.h>
+#include "display/di.h"
+#include "gfx/gfx.h"
+#include "libs/fatfs/ff.h"
+#include "mem/heap.h"
+#include "power/max77620.h"
+#include "soc/bpmp.h"
+#include "soc/t210.h"
+#include "soc/fuse.h"
+#include "soc/hw_init.h"
+#include "storage/mbr_gpt.h"
+#include "storage/nx_sd.h"
+#include "storage/sdmmc.h"
+#include "utils/btn.h"
+#include "utils/util.h"
 extern void pivot_stack(u32 stack_top);
-
-#define EXCP_EN_ADDR   0x4003FFFC
-#define  EXCP_MAGIC 0x30505645      // EVP0
-#define EXCP_TYPE_ADDR 0x4003FFF8
-#define  EXCP_TYPE_RESET 0x545352   // RST
-#define  EXCP_TYPE_UNDEF 0x464455   // UDF
-#define  EXCP_TYPE_PABRT 0x54424150 // PABT
-#define  EXCP_TYPE_DABRT 0x54424144 // DABT
-#define EXCP_LR_ADDR   0x4003FFF4
-
-static inline void _show_errors()
-{
-	u32 *excp_enabled = (u32 *)EXCP_EN_ADDR;
-	u32 *excp_type = (u32 *)EXCP_TYPE_ADDR;
-	u32 *excp_lr = (u32 *)EXCP_LR_ADDR;
-
-	if (*excp_enabled == EXCP_MAGIC)
-		h_cfg.errors |= ERR_EXCEPTION;
-
-	if (h_cfg.errors)
-	{
-		
-
-		/*
-		if (h_cfg.errors & ERR_SD_BOOT_EN)
-			WPRINTF("Failed to mount SD!\n");
-
-		if (h_cfg.errors & ERR_LIBSYS_LP0)
-			WPRINTF("Missing LP0 (sleep mode) lib!\n");
-		if (h_cfg.errors & ERR_LIBSYS_MTC)
-			WPRINTF("Missing or old Minerva lib!\n");
-
-		if (h_cfg.errors & (ERR_LIBSYS_LP0 | ERR_LIBSYS_MTC))
-			WPRINTF("\nUpdate bootloader folder!\n\n");
-		*/
-
-		if (h_cfg.errors & ERR_EXCEPTION)
-		{
-			gfx_clearscreen();
-			WPRINTFARGS("LR %08X", *excp_lr);
-			u32 exception = 0;
-
-			switch (*excp_type)
-			{
-			case EXCP_TYPE_RESET:
-				exception = TE_EXCEPTION_RESET;
-				break;
-			case EXCP_TYPE_UNDEF:
-				exception = TE_EXCEPTION_UNDEFINED;
-				break;
-			case EXCP_TYPE_PABRT:
-				exception = TE_EXCEPTION_PREF_ABORT;
-				break;
-			case EXCP_TYPE_DABRT:
-				exception = TE_EXCEPTION_DATA_ABORT;
-				break;
-			}
-
-			// Clear the exception.
-			*excp_enabled = 0;
-			DrawError(newErrCode(exception));
-		}
-	}
+typedef struct __attribute__((packed)) { u8 boot_cfg, autoboot, autoboot_list, extra_cfg; char id[8]; } hekate_boot_cfg_t;
+#define EXTRA_CFG_FORCE_EMUMMC_DIS (1 << 1)
+static int ipatch_cnt = 0;
+void count_ipatch(u32 o, u32 v) { ipatch_cnt++; }
+bool is_console_patched() { if (h_cfg.t210b01) return true; ipatch_cnt = 0; fuse_read_ipatch(count_ipatch); return (ipatch_cnt > 0); }
+bool has_gpt_or_linux_part() { mbr_t mbr; if (!sdmmc_storage_read(&sd_storage, 0, 1, &mbr)) return false; for (int i = 0; i < 4; i++) if (mbr.partitions[i].type == 0x83 || mbr.partitions[i].type == 0xEE) return true; return false; }
+bool path_exists(const char *p) { FILINFO f; return (f_stat(p, &f) == FR_OK); }
+const char *detect_android_id() {
+    if (!has_gpt_or_linux_part()) return NULL;
+    if (path_exists("sd:/switchroot/android/coreboot.rom")) return "RBTANDL";
+    if (path_exists("sd:/switchroot/android15")) return "RBTAN15";
+    if (path_exists("sd:/switchroot/android14")) return "RBTAN14";
+    if (path_exists("sd:/switchroot/android13")) return "RBTAN13";
+    if (path_exists("sd:/switchroot/android12")) return "RBTAN12";
+    if (path_exists("sd:/switchroot/android11")) return "RBTAN11";
+    if (path_exists("sd:/switchroot/android")) return "RBTAND";
+    return NULL;
 }
-
-void ipl_main()
-{
-	// Do initial HW configuration. This is compatible with consecutive reruns without a reset.
-	hw_init();
-
-	// Pivot the stack so we have enough space.
-	pivot_stack(IPL_STACK_TOP);
-
-	// Tegra/Horizon configuration goes to 0x80000000+, package2 goes to 0xA9800000, we place our heap in between.
-	heap_init(IPL_HEAP_START);
-
-#ifdef DEBUG_UART_PORT
-	uart_send(DEBUG_UART_PORT, (u8 *)"hekate: Hello!\r\n", 16);
-	uart_wait_idle(DEBUG_UART_PORT, UART_TX_IDLE);
-#endif
-
-	// Set bootloader's default configuration.
-	set_default_configuration();
-
-	// Mount SD Card.
-	h_cfg.errors |= !sd_mount() ? ERR_SD_BOOT_EN : 0;
-
-	TConf.minervaEnabled = !minerva_init();
-	TConf.FSBuffSize = (TConf.minervaEnabled) ? 0x800000 : 0x10000;
-
-	if (!TConf.minervaEnabled) //!TODO: Add Tegra210B01 support to minerva.
-		h_cfg.errors |= ERR_LIBSYS_MTC;
-
-	display_init();
-
-	u32 *fb = display_init_framebuffer_pitch();
-	gfx_init_ctxt(fb, 720, 1280, 720);
-
-	gfx_con_init();
-
-	display_backlight_pwm_init();
-	display_backlight_brightness(100, 1000);
-
-	// Overclock BPMP.
-	bpmp_clk_rate_set(BPMP_CLK_DEFAULT_BOOST);
-	minerva_change_freq(FREQ_800);
-
-	emummc_load_cfg();
-	// Ignore whether emummc is enabled.
-	h_cfg.emummc_force_disable = emu_cfg.sector == 0 && !emu_cfg.path;
-	emu_cfg.enabled = !h_cfg.emummc_force_disable;
-	h_cfg.emummc_force_disable = 1;
-
-	TConf.pkg1ID = "Unk";
-
-	hidInit();
-	_show_errors();
-	gfx_clearscreen();
-
-	int res = -1;
-
-	if (btn_read() & BTN_VOL_DOWN || DumpKeys())
-		res = GetKeysFromFile("sd:/switch/prod.keys");
-
-	TConf.keysDumped = (res > 0) ? 0 : 1;
-
-	if (res > 0)
-		DrawError(newErrCode(TE_ERR_KEYDUMP_FAIL));
-	
-	if (TConf.keysDumped)
-		SetKeySlots();
-	
-	if (res == 0)
-		hidWait();
-
-	if (FileExists("sd:/startup.te"))
-		RunScript("sd:/", newFSEntry("startup.te"));
-
-	EnterMainMenu();
-
-	// Halt BPMP if we managed to get out of execution.
-	while (true)
-		bpmp_halt();
+const char *detect_linux_id() {
+    if (path_exists("sd:/lakka/boot/coreboot.rom")) return "RBTLAKL";
+    if (path_exists("sd:/lakka") || path_exists("sd:/switchroot/lakka")) return "RBTLAK";
+    if (path_exists("sd:/batocera") || path_exists("sd:/switchroot/batocera")) return "RBTBAT";
+    if (!has_gpt_or_linux_part()) return NULL;
+    if (path_exists("sd:/switchroot/ubuntu/coreboot.rom")) return "RBTUBUL";
+    if (path_exists("sd:/switchroot/ubuntu")) return "RBTUBU";
+    if (path_exists("sd:/switchroot/fedora")) return "RBTFED";
+    if (path_exists("sd:/switchroot/debian")) return "RBTDEB";
+    if (path_exists("sd:/switchroot/arch")) return "RBTARC";
+    if (path_exists("sd:/switchroot/manjaro")) return "RBTMAN";
+    if (path_exists("sd:/switchroot/gentoo")) return "RBTGEN";
+    if (path_exists("sd:/switchroot/steamos")) return "RBTSTM";
+    if (path_exists("sd:/switchroot/l4t")) return "RBTL4T";
+    if (path_exists("sd:/switchroot/linux")) return "RBTLNX";
+    return NULL;
+}
+void ensure_rebootto_config() {
+    f_mkdir("sd:/config"); f_mkdir("sd:/config/rebootto");
+    bool w = false; FIL fp;
+    if (f_open(&fp, "sd:/config/rebootto/hekate_ipl.ini", FA_READ) != FR_OK) w = true;
+    else { char b[4096] = {0}; UINT br = 0; f_read(&fp, b, sizeof(b) - 1, &br); f_close(&fp); if (!strstr(b, "id=RBTUBUL") || !strstr(b, "id=RBTAN15")) w = true; }
+    if (w) {
+        const char *ini =
+            "[ofw]\nid=RBTOFW\nstock=1\nemummc_force_disable=1\n\n"
+            "[semistock]\nid=RBTSEMI\nfss0=atmosphere/package3\nstock=1\nemummc_force_disable=1\n\n"
+            "[sysmmc cfw]\nid=RBTSYS\nfss0=atmosphere/package3\nemummc_force_disable=1\n\n"
+            "[emummc cfw]\nid=RBTEMU\nfss0=atmosphere/package3\nemummc_force_enable=1\n\n"
+            "[android dynamic]\nid=RBTAND\nl4t=1\nboot_path=switchroot/android/\n\n"
+            "[android 11 dynamic]\nid=RBTAN11\nl4t=1\nboot_path=switchroot/android11/\n\n"
+            "[android 12 dynamic]\nid=RBTAN12\nl4t=1\nboot_path=switchroot/android12/\n\n"
+            "[android 13 dynamic]\nid=RBTAN13\nl4t=1\nboot_path=switchroot/android13/\n\n"
+            "[android 14 dynamic]\nid=RBTAN14\nl4t=1\nboot_path=switchroot/android14/\n\n"
+            "[android 15 dynamic]\nid=RBTAN15\nl4t=1\nboot_path=switchroot/android15/\n\n"
+            "[android legacy]\nid=RBTANDL\npayload=switchroot/android/coreboot.rom\n\n"
+            "[ubuntu dynamic]\nid=RBTUBU\nl4t=1\nboot_path=switchroot/ubuntu/\n\n"
+            "[ubuntu legacy]\nid=RBTUBUL\npayload=switchroot/ubuntu/coreboot.rom\n\n"
+            "[fedora dynamic]\nid=RBTFED\nl4t=1\nboot_path=switchroot/fedora/\n\n"
+            "[debian dynamic]\nid=RBTDEB\nl4t=1\nboot_path=switchroot/debian/\n\n"
+            "[arch dynamic]\nid=RBTARC\nl4t=1\nboot_path=switchroot/arch/\n\n"
+            "[manjaro dynamic]\nid=RBTMAN\nl4t=1\nboot_path=switchroot/manjaro/\n\n"
+            "[gentoo dynamic]\nid=RBTGEN\nl4t=1\nboot_path=switchroot/gentoo/\n\n"
+            "[steamos dynamic]\nid=RBTSTM\nl4t=1\nboot_path=switchroot/steamos/\n\n"
+            "[batocera dynamic]\nid=RBTBAT\nl4t=1\nboot_path=batocera/\n\n"
+            "[lakka dynamic]\nid=RBTLAK\nl4t=1\nboot_path=lakka/\n\n"
+            "[lakka legacy]\nid=RBTLAKL\npayload=lakka/boot/coreboot.rom\n\n"
+            "[l4t generic dynamic]\nid=RBTL4T\nl4t=1\nboot_path=switchroot/l4t/\n\n"
+            "[linux generic dynamic]\nid=RBTLNX\nl4t=1\nboot_path=switchroot/linux/\n";
+        if (f_open(&fp, "sd:/config/rebootto/hekate_ipl.ini", FA_CREATE_ALWAYS | FA_WRITE) == FR_OK) { UINT bw; f_write(&fp, ini, strlen(ini), &bw); f_close(&fp); }
+    }
+}
+bool stage_ini() {
+    FIL s, d; if (f_open(&s, "sd:/config/rebootto/hekate_ipl.ini", FA_READ) != FR_OK) return false;
+    f_mkdir("sd:/bootloader"); f_mkdir("sd:/bootloader/ini");
+    if (f_open(&d, "sd:/bootloader/ini/rebootto.ini", FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) { f_close(&s); return false; }
+    u8 t[512]; UINT br, bw; while (f_read(&s, t, sizeof(t), &br) == FR_OK && br > 0) f_write(&d, t, br, &bw);
+    f_close(&s); f_close(&d); return true;
+}
+void exec_buf(u8 *buf, u32 sz, const char *id, u32 ex) {
+    if (id) { hekate_boot_cfg_t *c = (hekate_boot_cfg_t *)(buf + 0x94); c->boot_cfg = BOOT_CFG_AUTOBOOT_EN | BOOT_CFG_FROM_ID; c->autoboot = 0; c->autoboot_list = 0; c->extra_cfg = ex; memset(c->id, 0, 8); strncpy(c->id, id, 7); }
+    sd_end(); display_end(); bpmp_mmu_disable(); bpmp_clk_rate_set(BPMP_CLK_NORMAL); hw_reinit_workaround(false, 0);
+    static const u32 stub[] = { 0xE4914004, 0xE4804004, 0xE2522004, 0x1AFFFFFB, 0xE12FFF13 };
+    memcpy((void *)0x4003F000, stub, sizeof(stub));
+    void (*reloc)(u32, u32, u32, u32) = (void *)0x4003F000;
+    reloc(0x40010000, (u32)buf, (sz + 3) & ~3, 0x40010000);
+}
+bool launch_bin(const char *p, const char *id, u32 ex) {
+    FIL fp; if (f_open(&fp, p, FA_READ) != FR_OK) return false;
+    u32 sz = f_size(&fp); u8 *b = (u8 *)malloc(sz); if (!b) { f_close(&fp); return false; }
+    UINT br; f_read(&fp, b, sz, &br); f_close(&fp); exec_buf(b, sz, id, ex); return true;
+}
+void ipl_main() {
+    hw_init(); h_cfg.t210b01 = hw_get_chip_id() == GP_HIDREV_MAJOR_T210B01; pivot_stack(0x90010000); heap_init(0x90020000);
+    display_init(); u32 *fb = display_init_framebuffer_pitch(); display_backlight_pwm_init(); display_backlight_brightness(150, 1000); gfx_init_ctxt(fb, 720, 1280, 720); gfx_con_init();
+    const char *opts[] = { "ofw", "semistock", "sysmmc cfw", "emummc cfw", "android", "linux", "reboot to hekate", "reboot to rcm", "power off" };
+    const char *sids[] = { "RBTOFW", "RBTSEMI", "RBTSYS" };
+    int sel = 0;
+    if (!sd_mount()) { gfx_printf("%ksd mount failed!%k\n", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); power_set_state(POWER_OFF_RESET); }
+    ensure_rebootto_config();
+    while (1) {
+        gfx_clear_color(0xFF000000); gfx_con_setpos(40, 40); gfx_printf("%krebootto%k\n\n", 0xFF00FF00, 0xFFFFFFFF);
+        for (int i = 0; i < 9; i++) { gfx_con_setpos(40, 100 + i * 36); gfx_printf(i == sel ? "> %k%s%k" : "  %k%s%k", i == sel ? 0xFF00FFFF : 0xFFFFFFFF, opts[i], 0xFFFFFFFF); }
+        gfx_con_setpos(40, 460); gfx_printf("vol+/vol- : move   power : select");
+        u32 btn = btn_wait();
+        if (btn & BTN_VOL_UP) sel = (sel + 8) % 9;
+        else if (btn & BTN_VOL_DOWN) sel = (sel + 1) % 9;
+        else if (btn & BTN_POWER) {
+            if (sel <= 2) { if (stage_ini() && !launch_bin("sd:/bootloader/update.bin", sids[sel], EXTRA_CFG_FORCE_EMUMMC_DIS)) { gfx_con_setpos(40, 510); gfx_printf("%kupdate.bin not found!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } }
+            else if (sel == 3) { if (stage_ini() && !launch_bin("sd:/bootloader/update.bin", "RBTEMU", 0)) { gfx_con_setpos(40, 510); gfx_printf("%kupdate.bin not found!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } }
+            else if (sel == 4) { const char *id = detect_android_id(); if (!id) { gfx_con_setpos(40, 510); gfx_printf("%kno partition!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } else if (stage_ini() && !launch_bin("sd:/bootloader/update.bin", id, 0)) { gfx_con_setpos(40, 510); gfx_printf("%kupdate.bin not found!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } }
+            else if (sel == 5) { const char *id = detect_linux_id(); if (!id) { gfx_con_setpos(40, 510); gfx_printf("%kno partition!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } else if (stage_ini() && !launch_bin("sd:/bootloader/update.bin", id, 0)) { gfx_con_setpos(40, 510); gfx_printf("%kupdate.bin not found!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } }
+            else if (sel == 6) { if (!launch_bin("sd:/bootloader/update.bin", NULL, 0)) { gfx_con_setpos(40, 510); gfx_printf("%kupdate.bin not found!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } }
+            else if (sel == 7) { if (is_console_patched()) { gfx_con_setpos(40, 510); gfx_printf("%kfailed to reboot, unit is patched!%k", 0xFFFF0000, 0xFFFFFFFF); btn_wait(); } else { sd_end(); display_end(); power_set_state(REBOOT_RCM); } }
+            else if (sel == 8) { sd_end(); display_end(); power_set_state(POWER_OFF_RESET); }
+        }
+    }
 }
