@@ -1,0 +1,13 @@
+rebootto - credits & acknowledgments
+created & developed by:
+• tegravex (creator, main bootloader logic, ui, partition detection, and configuration system)
+open-source hardware drivers & base projects:
+• ctcaer (hekate & bdk hardware driver library - licensed under gpl-2.0)
+• suchmememanyskill (tegraexplorer project structure & payload template - licensed under gpl-2.0)
+• shchmue & naehrwert (foundational nintendo switch bootloader research and lockpick_rcm contributions)
+build tools & hosting:
+• devkitpro & devkitarm (arm bare-metal gcc toolchain)
+• msys2 (windows build environment)
+• github (open-source repository hosting and release distribution)
+license:
+• distributed under the gnu general public license v2.0 (gpl-2.0)
